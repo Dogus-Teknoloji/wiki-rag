@@ -2,6 +2,8 @@ using Microsoft.EntityFrameworkCore;
 using Scalar.AspNetCore;
 using WikiRAG.Data;
 using WikiRAG.Services;
+using Azure.AI.OpenAI;
+using Azure;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -15,9 +17,35 @@ builder.Services.AddDbContext<WikiRagDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection"),
         o => o.UseVector()));
 
+// Configure Azure OpenAI
+var azureOpenAIEndpoint = builder.Configuration["AzureOpenAI:Endpoint"];
+var azureOpenAIApiKey = builder.Configuration["AzureOpenAI:ApiKey"];
+
+if (!string.IsNullOrEmpty(azureOpenAIEndpoint) && !string.IsNullOrEmpty(azureOpenAIApiKey))
+{
+    builder.Services.AddSingleton(provider =>
+    {
+        return new AzureOpenAIClient(new Uri(azureOpenAIEndpoint), new AzureKeyCredential(azureOpenAIApiKey));
+    });
+    
+    builder.Services.AddScoped<IEmbeddingService, AzureOpenAIEmbeddingService>();
+    builder.Services.AddScoped<SemanticChunkingService>();
+}
+
+// Add memory cache for embedding caching
+builder.Services.AddMemoryCache();
+
 // Register services
 builder.Services.AddScoped<IDocumentService, DocumentService>();
-builder.Services.AddScoped<IChunkingService, ChunkingService>();
+builder.Services.AddScoped<IChunkingService>(provider =>
+{
+    var context = provider.GetRequiredService<WikiRagDbContext>();
+    
+    // Try to get SemanticChunkingService if Azure OpenAI is configured
+    var semanticService = provider.GetService<SemanticChunkingService>();
+    
+    return new ChunkingService(context, semanticService);
+});
 
 // Add health checks with database check
 builder.Services.AddHealthChecks()

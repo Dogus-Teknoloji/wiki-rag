@@ -6,7 +6,8 @@ public enum ChunkingStrategy
 {
     HeaderBased,
     FixedSize,
-    SemanticBoundary
+    SemanticBoundary,
+    SemanticEmbedding // New true semantic chunking
 }
 
 public class ChunkingOptions
@@ -18,10 +19,24 @@ public class ChunkingOptions
     public bool PreserveLists { get; set; } = true;
 }
 
+public class SemanticChunkingOptions
+{
+    public float SimilarityThreshold { get; set; } = 0.75f;
+    public int MinChunkSize { get; set; } = 100;
+    public int MaxChunkSize { get; set; } = 2000;
+    public int SlidingWindowSize { get; set; } = 3; // sentences
+    public bool PreserveMarkdownStructure { get; set; } = true;
+    public int MaxSentencesPerWindow { get; set; } = 5;
+    public bool EnableParallelProcessing { get; set; } = true;
+    public int MaxConcurrentTasks { get; set; } = 4;
+}
+
 public class DocumentChunk
 {
     public string Content { get; set; } = string.Empty;
     public int ChunkIndex { get; set; }
+    public int StartPosition { get; set; }
+    public int EndPosition { get; set; }
     public ChunkMetadata Metadata { get; set; } = new();
 }
 

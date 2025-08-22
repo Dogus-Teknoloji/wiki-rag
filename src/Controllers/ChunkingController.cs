@@ -40,6 +40,35 @@ public class ChunkingController : ControllerBase
                 PreserveLists = request.PreserveLists ?? true
             };
 
+            // For semantic chunking, we may need additional validation
+            if (request.Strategy == ChunkingStrategy.SemanticEmbedding)
+            {
+                // Validate that Azure OpenAI is configured
+                if (!IsSemanticChunkingAvailable())
+                {
+                    return BadRequest(new ChunkingResponse
+                    {
+                        Success = false,
+                        ChunkCount = 0,
+                        Strategy = request.Strategy.ToString(),
+                        Message = "Semantic chunking is not available. Please ensure Azure OpenAI is properly configured."
+                    });
+                }
+
+                // Validate parameters for semantic chunking
+                if (request.SimilarityThreshold.HasValue && 
+                    (request.SimilarityThreshold < 0.1f || request.SimilarityThreshold > 1.0f))
+                {
+                    return BadRequest(new ChunkingResponse
+                    {
+                        Success = false,
+                        ChunkCount = 0,
+                        Strategy = request.Strategy.ToString(),
+                        Message = "SimilarityThreshold must be between 0.1 and 1.0"
+                    });
+                }
+            }
+
             var success = await _documentService.ProcessDocumentChunksAsync(
                 documentId, 
                 request.Strategy, 
@@ -175,6 +204,38 @@ public class ChunkingController : ControllerBase
         catch (Exception ex)
         {
             return BadRequest(new { error = ex.Message });
+        }
+    }
+
+    private bool IsSemanticChunkingAvailable()
+    {
+        try
+        {
+            // Check if the chunking service has semantic capabilities
+            var chunkingService = _chunkingService as ChunkingService;
+            if (chunkingService == null) return false;
+            
+            // Try to process a small test document to verify Azure OpenAI is working
+            var testDoc = new Document 
+            { 
+                Id = 999999, // Use a test ID that won't conflict
+                Title = "Test", 
+                Content = "This is a test document for semantic chunking availability check." 
+            };
+            
+            try
+            {
+                var testChunks = chunkingService.ChunkDocument(testDoc, ChunkingStrategy.SemanticEmbedding, new ChunkingOptions { MaxChunkSize = 100 });
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+        catch
+        {
+            return false;
         }
     }
 }
