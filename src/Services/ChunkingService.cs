@@ -15,10 +15,12 @@ public class ChunkingService : IChunkingService
 {
     private readonly WikiRagDbContext _context;
     private readonly MarkdownPipeline _markdownPipeline;
+    private readonly SemanticChunkingService? _semanticChunkingService;
 
-    public ChunkingService(WikiRagDbContext context)
+    public ChunkingService(WikiRagDbContext context, SemanticChunkingService? semanticChunkingService = null)
     {
         _context = context;
+        _semanticChunkingService = semanticChunkingService;
         _markdownPipeline = new MarkdownPipelineBuilder()
             .UseAdvancedExtensions()
             .Build();
@@ -57,6 +59,7 @@ public class ChunkingService : IChunkingService
                 ChunkingStrategy.HeaderBased => ChunkByHeaders(document, options),
                 ChunkingStrategy.FixedSize => ChunkByFixedSize(document, options),
                 ChunkingStrategy.SemanticBoundary => ChunkBySemanticBoundary(document, options),
+                ChunkingStrategy.SemanticEmbedding => ChunkBySemanticEmbedding(document, options),
                 _ => throw new ArgumentException($"Unsupported chunking strategy: {strategy}")
             };
 
@@ -310,6 +313,36 @@ public class ChunkingService : IChunkingService
         return chunks;
     }
 
+    private List<DocumentChunk> ChunkBySemanticEmbedding(Document document, ChunkingOptions options)
+    {
+        if (_semanticChunkingService == null)
+        {
+            throw new InvalidOperationException("SemanticChunkingService is not available. Ensure Azure OpenAI is properly configured.");
+        }
+
+        try
+        {
+            // Convert ChunkingOptions to SemanticChunkingOptions
+            var semanticOptions = new SemanticChunkingOptions
+            {
+                MaxChunkSize = options.MaxChunkSize,
+                MinChunkSize = Math.Max(100, options.MaxChunkSize / 10),
+                PreserveMarkdownStructure = options.PreserveCodeBlocks && options.PreserveTables && options.PreserveLists,
+                SimilarityThreshold = 0.75f,
+                SlidingWindowSize = 3,
+                MaxSentencesPerWindow = 5,
+                EnableParallelProcessing = true,
+                MaxConcurrentTasks = 4
+            };
+
+            return _semanticChunkingService.ChunkDocumentSemanticAsync(document, semanticOptions).GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException($"Semantic chunking failed: {ex.Message}", ex);
+        }
+    }
+
     private DocumentChunk CreateDocumentChunk(string content, int chunkIndex, Document document, List<string> parentHeaders, ChunkingOptions options)
     {
         var metadata = new ChunkMetadata
@@ -507,5 +540,31 @@ public class ChunkingService : IChunkingService
             return "technical_docs";
 
         return "general";
+    }
+
+    public async Task<List<Chunk>> ChunkBySemanticEmbedding(Document document, SemanticChunkingOptions options)
+    {
+        if (_semanticChunkingService == null)
+        {
+            throw new InvalidOperationException("Semantic chunking service is not available. Please ensure Azure OpenAI is properly configured.");
+        }
+
+        var documentChunks = await _semanticChunkingService.ChunkDocumentSemanticAsync(document, options);
+        
+        // Convert DocumentChunks to database Chunks
+        var chunks = new List<Chunk>();
+        foreach (var docChunk in documentChunks)
+        {
+            var chunk = new Chunk
+            {
+                DocumentId = document.Id,
+                Content = docChunk.Content,
+                ChunkIndex = docChunk.ChunkIndex,
+                Metadata = JsonSerializer.Serialize(docChunk.Metadata)
+            };
+            chunks.Add(chunk);
+        }
+
+        return chunks;
     }
 }
